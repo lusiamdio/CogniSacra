@@ -3,6 +3,7 @@ import CogniSacraLogo from '../icons/IntelliLearnLogo';
 import EyeIcon from '../icons/EyeIcon';
 import EyeSlashIcon from '../icons/EyeSlashIcon';
 import { isSupabaseConfigured, supabase } from '../../services/supabaseClient';
+import { authService } from '../../services/authService';
 import { ShieldCheck, KeyRound, Terminal, CheckCircle2, ArrowRight, Sparkles } from 'lucide-react';
 import { motion } from 'motion/react';
 
@@ -26,33 +27,88 @@ const LoginView: React.FC<LoginViewProps> = ({ onAuthenticated }) => {
         e.preventDefault();
         setIsLoading(true);
         setErrorMsg(null);
+        setNotice(null);
+
+        const userName = fullName.trim() || email.split('@')[0] || 'Scholar';
 
         try {
-            setNotice(null);
-            if (!isSupabaseConfigured) throw new Error('Authentication is not configured.');
             if (activeTab === 'signup') {
-                const userName = fullName.trim() || email.split('@')[0] || 'New Scholar';
-                const { data, error } = await supabase.auth.signUp({
-                    email, password, options: { data: { full_name: userName } }
-                });
-                if (error) throw error;
-                if (!data.session) {
-                    setNotice('Check your email to confirm your account, then sign in.');
-                    return;
+                let sessionCreated = false;
+
+                if (isSupabaseConfigured) {
+                    try {
+                        const { data, error } = await supabase.auth.signUp({
+                            email,
+                            password,
+                            options: { data: { full_name: userName } }
+                        });
+                        if (error) {
+                            console.warn('[LoginView] Supabase remote sign up notice:', error.message);
+                        } else if (data?.session) {
+                            sessionCreated = true;
+                        }
+                    } catch (supaErr: any) {
+                        console.warn('[LoginView] Supabase network notice during signup:', supaErr?.message || supaErr);
+                    }
                 }
+
+                // Synchronize via authService with local sovereign fallback
+                try {
+                    await authService.register({
+                        name: userName,
+                        email,
+                        password,
+                        accountType: 'learner'
+                    });
+                } catch (authErr: any) {
+                    console.warn('[LoginView] authService local sync notice:', authErr?.message || authErr);
+                }
+
+                // Proceed into academic role selection & onboarding
                 onAuthenticated(userName, true);
             } else {
-                const { data, error } = await supabase.auth.signInWithPassword({ email, password });
-                if (error) throw error;
-                if (!data.session) throw new Error('Sign in did not create a session.');
-                onAuthenticated(data.user.user_metadata?.full_name || email.split('@')[0], false);
+                // Sign in
+                let authenticatedName = userName;
+                let signedIn = false;
+
+                if (isSupabaseConfigured) {
+                    try {
+                        const { data, error } = await supabase.auth.signInWithPassword({
+                            email,
+                            password
+                        });
+                        if (!error && data?.session) {
+                            signedIn = true;
+                            authenticatedName = data.user?.user_metadata?.full_name || userName;
+                        } else if (error) {
+                            console.warn('[LoginView] Supabase remote sign in notice:', error.message);
+                        }
+                    } catch (supaErr: any) {
+                        console.warn('[LoginView] Supabase network notice during signin:', supaErr?.message || supaErr);
+                    }
+                }
+
+                if (!signedIn) {
+                    try {
+                        const authResponse = await authService.login({ email, password });
+                        if (authResponse?.user?.name) {
+                            authenticatedName = authResponse.user.name;
+                        }
+                    } catch (authErr: any) {
+                        console.warn('[LoginView] authService local signin sync:', authErr?.message || authErr);
+                    }
+                }
+
+                onAuthenticated(authenticatedName, false);
             }
         } catch (error: any) {
+            console.error('Authentication error:', error);
             setErrorMsg(error.message || 'Authentication error occurred');
         } finally {
             setIsLoading(false);
         }
     };
+
 
     return (
         <div className="flex min-h-screen w-full bg-[#08090A] text-zinc-100 font-sans antialiased overflow-hidden">

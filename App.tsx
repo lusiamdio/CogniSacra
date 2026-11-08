@@ -153,7 +153,8 @@ const App: React.FC = () => {
     
     // Supabase Auth Listener
     useEffect(() => {
-        supabase.auth.getSession().then(({ data: { session } }) => {
+        supabase.auth.getSession().then(({ data }) => {
+            const session = data?.session;
             setSession(session);
             if (session) fetchUserProfile(session.user.id);
         }).catch(err => {
@@ -161,19 +162,25 @@ const App: React.FC = () => {
         });
 
         const {
-            data: { subscription },
+            data,
         } = supabase.auth.onAuthStateChange((event, session) => {
             setSession(session);
             if (session) {
                 fetchUserProfile(session.user.id);
                 if (event === 'INITIAL_SESSION') setOnboardingStep('loaded');
             } else {
-                setUserProfileData(initialUserProfile);
-                if (event === 'SIGNED_OUT') setOnboardingStep('auth');
+                if (event === 'SIGNED_OUT') {
+                    setUserProfileData(initialUserProfile);
+                    setOnboardingStep('auth');
+                }
             }
         });
 
-        return () => subscription.unsubscribe();
+        return () => {
+            try {
+                data?.subscription?.unsubscribe();
+            } catch (e) {}
+        };
     }, []);
 
     const fetchUserProfile = async (userId: string) => {
@@ -544,9 +551,11 @@ const App: React.FC = () => {
         setLearnerInterests(interests);
         // Optimistically update local state, and sync to DB
         if (session) {
-            supabase.from('learners_data').update({ skills: interests }).eq('id', session.user.id).then(({ error }) => {
-                if (error) console.error("Error saving interests:", error);
-            });
+            supabase.from('learners_data').update({ skills: interests }).eq('id', session.user.id)
+                .then(({ error }) => {
+                    if (error) console.warn("Error saving interests:", error);
+                })
+                .catch(err => console.warn("Interests update offline:", err));
         }
         setOnboardingStep('welcome');
     }, [session]);
@@ -679,11 +688,13 @@ const App: React.FC = () => {
             supabase.from('profiles').update({
                 full_name: updatedProfile.name,
                 avatar_url: updatedProfile.avatarUrl
-            }).eq('id', session.user.id).then();
+            }).eq('id', session.user.id).catch(e => console.warn("Profile update offline:", e));
 
-            supabase.from('learners_data').update(updates).eq('id', session.user.id).then(({ error }) => {
-                if (error) console.error("Error saving profile to DB:", error);
-            });
+            supabase.from('learners_data').update(updates).eq('id', session.user.id)
+                .then(({ error }) => {
+                    if (error) console.warn("Error saving profile to DB:", error);
+                })
+                .catch(err => console.warn("Profile data update offline:", err));
         }
 
         setCurrentView('profile');
